@@ -1,6 +1,6 @@
 // Офлайн-режим: всё приложение кэшируется после первого открытия.
 // При каждом обновлении сайта меняйте VERSION, чтобы телефоны подтянули новую версию.
-const VERSION = 'kubik-v2';
+const VERSION = 'kubik-v3';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
   './js/app.js', './js/ui.js', './js/i18n.js', './js/store.js', './js/session.js',
@@ -12,7 +12,7 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -21,16 +21,17 @@ self.addEventListener('activate', e => {
     .then(() => self.clients.claim()));
 });
 
-// Сначала кэш (быстро и офлайн), параллельно обновляем из сети.
+// Сначала сеть (чтобы обновления приходили сразу), без сети — из кэша.
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   e.respondWith(caches.open(VERSION).then(async cache => {
-    const cached = await cache.match(req, { ignoreSearch: true });
-    const net = fetch(req).then(res => {
+    try {
+      const res = await fetch(req, { cache: 'no-cache' });
       if (res && res.ok) cache.put(req, res.clone());
       return res;
-    }).catch(() => cached);
-    return cached || net;
+    } catch (err) {
+      return (await cache.match(req, { ignoreSearch: true })) || Response.error();
+    }
   }));
 });
