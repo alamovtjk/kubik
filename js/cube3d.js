@@ -1,13 +1,15 @@
 // 3D-кубик на Three.js: отрисовка состояния, анимация ходов,
-// стрелка-подсказка, вращение пальцем/мышью.
+// стрелки-подсказки на видимых сторонах, повороты рядов пальцем.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three';
-import { FACELETS, FACE_COLORS, MOVE_DEF, SOLVED, applyMove, parseMove } from './cube-model.js';
+import { FACELETS, FACE_COLORS, MOVE_DEF, SOLVED, applyMove, parseMove, moveFromRotation } from './cube-model.js';
 
 const UNKNOWN = '#5b6270';
+const ARROW = 0xff2bd6;  // яркий цвет, которого нет на кубике
 // Для уроков, где белый снизу: кубик «перевёрнут» (z2), жёлтый сверху.
 export const YELLOW_TOP = { U: 'D', D: 'U', R: 'L', L: 'R', F: 'F', B: 'B' };
 const AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
+const NORMALS = { U: [0, 1, 0], D: [0, -1, 0], R: [1, 0, 0], L: [-1, 0, 0], F: [0, 0, 1], B: [0, 0, -1] };
 
 function roundedSquare(size, r) {
   const s = new THREE.Shape();
@@ -26,23 +28,31 @@ function viewQuat(x, y) {
   return qx.multiply(qy);
 }
 
-// Ракурсы, с которых видна нужная грань.
-const VIEWS = {
-  default: viewQuat(0.55, -0.65),
-  U: viewQuat(0.55, -0.65), F: viewQuat(0.55, -0.65), R: viewQuat(0.55, -0.65),
-  L: viewQuat(0.55, 0.65),
-  D: viewQuat(-0.6, -0.65),
-  B: viewQuat(0.5, Math.PI - 0.65),
-};
+export const DEFAULT_VIEW = viewQuat(0.55, -0.65);
+
+// Поворот, при котором грань `front` смотрит на зрителя, а `top` — вверх
+// (с лёгким наклоном, чтобы был виден верх).
+export function faceView(front, top) {
+  const z = new THREE.Vector3(...NORMALS[front]);
+  const y = new THREE.Vector3(...NORMALS[top]);
+  const x = new THREE.Vector3().crossVectors(y, z);
+  const m = new THREE.Matrix4().set(
+    x.x, x.y, x.z, 0,
+    y.x, y.y, y.z, 0,
+    z.x, z.y, z.z, 0,
+    0, 0, 0, 1);
+  const q = new THREE.Quaternion().setFromRotationMatrix(m);
+  return viewQuat(0.4, -0.45).multiply(q);
+}
 
 export class Cube3D {
-  constructor(container, { state = SOLVED, interactive = true, autoView = true, colorMap = null } = {}) {
+  constructor(container, { state = SOLVED, interactive = true, turnable = false, colorMap = null, view = null } = {}) {
     this.container = container;
     this.colorMap = colorMap;
     this.state = state;
-    this.autoView = autoView;
+    this.turnable = turnable;
     this.queue = Promise.resolve();
-    this.animating = false;
+    this.pending = 0;
     this.disposed = false;
     this.speed = 1;
     this.gen = 0;      // поколение очереди — stop() отменяет запланированные ходы
@@ -59,7 +69,6 @@ export class Cube3D {
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(30, w / h, 0.1, 100);
-    this.camera.position.set(0, 0, 13);
     this.fit();
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x334055, 1.6));
@@ -70,9 +79,10 @@ export class Cube3D {
     dl2.position.set(-6, -4, 4);
     this.scene.add(dl2);
 
+    this.home = (view || DEFAULT_VIEW).clone();
     this.root = new THREE.Group();
-    this.root.quaternion.copy(VIEWS.default);
-    this.targetQuat = VIEWS.default.clone();
+    this.root.quaternion.copy(this.home);
+    this.targetQuat = this.home.clone();
     this.scene.add(this.root);
 
     this.pivot = new THREE.Group();
@@ -88,6 +98,8 @@ export class Cube3D {
     this.dirty = true;
     this.raf = requestAnimationFrame(this.loop);
   }
+
+  get animating() { return this.pending > 0; }
 
   build() {
     const body = new RoundedBoxGeometry(0.97, 0.97, 0.97, 3, 0.1);
@@ -113,29 +125,31 @@ export class Cube3D {
       const n = new THREE.Vector3(...f.n);
       s.quaternion.setFromUnitVectors(zAxis, n);
       s.position.copy(n.clone().multiplyScalar(0.492));
+      s.userData.index = f.index;
       cubie.add(s);
       this.stickers[f.index] = s;
     }
-    this.arrow = this.makeArrow();
-    this.arrow.visible = false;
-    this.root.add(this.arrow);
+    this.arrowMats = [
+      new THREE.MeshBasicMaterial({ color: ARROW, transparent: true, opacity: 1, depthTest: false }),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthTest: false }),
+    ];
+    this.ring = this.makeRing();
+    this.straight = this.makeStraight();
+    this.ring.visible = this.straight.visible = false;
+    this.root.add(this.ring, this.straight);
   }
 
-  makeArrow() {
+  // Круговая стрелка (для передней стороны — «как руль»).
+  makeRing() {
+    const [mat, outline] = this.arrowMats;
     const g = new THREE.Group();
-    const mat = new THREE.MeshBasicMaterial({ color: 0x111522, transparent: true, opacity: 0.95, depthTest: false });
-    const outline = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false });
-    const radius = 1.05, arc = Math.PI * 1.35;
-    const tube = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.075, 10, 48, arc), mat);
-    const tubeO = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.12, 10, 48, arc), outline);
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.42, 20), mat);
-    const coneO = new THREE.Mesh(new THREE.ConeGeometry(0.29, 0.54, 20), outline);
-    // Дуга идёт от 0 до arc (против часовой). Наконечник в начале (угол 0),
-    // направлен по убыванию угла → стрелка «по часовой» при взгляде с +z.
-    for (const c of [cone, coneO]) {
-      c.position.set(radius, 0, 0);
-      c.rotation.z = Math.PI; // остриё вниз = направление убывания угла в точке (r,0)
-    }
+    const radius = 1.0, arc = Math.PI * 1.35;
+    const tube = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.1, 10, 48, arc), mat);
+    const tubeO = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.15, 10, 48, arc), outline);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.5, 20), mat);
+    const coneO = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.64, 20), outline);
+    // наконечник в точке угла 0 смотрит в сторону убывания угла → «по часовой» при взгляде с +z
+    for (const c of [cone, coneO]) { c.position.set(radius, 0, 0); c.rotation.z = Math.PI; }
     const inner = new THREE.Group();
     inner.add(tubeO, coneO, tube, cone);
     inner.rotation.z = Math.PI * 0.32;
@@ -146,26 +160,73 @@ export class Cube3D {
     return g;
   }
 
-  showArrow(move) {
-    if (!move) { this.arrow.visible = false; this.dirty = true; return; }
+  // Прямая стрелка вдоль ряда/столбика: в своих координатах лежит вдоль +x.
+  makeStraight() {
+    const [mat, outline] = this.arrowMats;
+    const L = 2.5;
+    const g = new THREE.Group();
+    const parts = [
+      [new THREE.CylinderGeometry(0.15, 0.15, L - 0.5, 16), outline, 10, -0.25],
+      [new THREE.CylinderGeometry(0.1, 0.1, L - 0.5, 16), mat, 11, -0.25],
+    ];
+    for (const [geo, m, order, off] of parts) {
+      const mesh = new THREE.Mesh(geo, m);
+      mesh.rotation.z = Math.PI / 2;
+      mesh.position.x = off;
+      mesh.renderOrder = order;
+      g.add(mesh);
+    }
+    for (const [r, h, m, order] of [[0.38, 0.72, outline, 10], [0.3, 0.6, mat, 11]]) {
+      const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 20), m);
+      c.rotation.z = -Math.PI / 2;
+      c.position.x = L / 2 - 0.3;
+      c.renderOrder = order;
+      g.add(c);
+    }
+    return g;
+  }
+
+  // Где и куда рисовать подсказку для хода. Возвращает описание, понятное ребёнку.
+  static hintGeometry(move) {
     const { face, turns } = parseMove(move);
     const d = MOVE_DEF[face];
-    const n = new THREE.Vector3();
-    n.setComponent(d.axis, d.layer);
-    this.arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
-    this.arrow.position.copy(n.clone().multiplyScalar(1.56));
-    // против часовой — зеркалим дугу
-    this.arrow.userData.inner.scale.set(turns === -1 ? -1 : 1, 1, 1);
-    this.arrow.visible = true;
-    if (this.autoView) this.lookAtFace(face);
+    const rot = Math.sign(d.sign * turns) || 1; // направление вращения вокруг оси
+    if (d.axis === 2 && d.layer === 1) {
+      return { kind: 'ring', rot, half: Math.abs(turns) === 2 };
+    }
+    const n = d.axis === 2 ? [0, 1, 0] : [0, 0, 1]; // рисуем на передней или верхней стороне
+    const a = [0, 0, 0]; a[d.axis] = 1;
+    // направление движения ряда: (ось × нормаль) · rot
+    const dir = [a[1] * n[2] - a[2] * n[1], a[2] * n[0] - a[0] * n[2], a[0] * n[1] - a[1] * n[0]].map(v => v * rot);
+    return { kind: 'line', axis: d.axis, layer: d.layer, n, dir, half: Math.abs(turns) === 2 };
+  }
+
+  showArrow(move) {
+    this.ring.visible = this.straight.visible = false;
     this.dirty = true;
+    if (!move) return;
+    const g = Cube3D.hintGeometry(move);
+    if (g.kind === 'ring') {
+      this.ring.position.set(0, 0, 1.56);
+      this.ring.quaternion.identity();
+      // против часовой (если смотреть спереди) — зеркалим дугу
+      this.ring.userData.inner.scale.set(g.rot > 0 ? -1 : 1, 1, 1);
+      this.ring.visible = true;
+      return;
+    }
+    const X = new THREE.Vector3(...g.dir).normalize();
+    const Z = new THREE.Vector3(...g.n);
+    const Y = new THREE.Vector3().crossVectors(Z, X);
+    this.straight.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+    const pos = Z.clone().multiplyScalar(1.58);
+    pos.setComponent(g.axis, g.layer);
+    this.straight.position.copy(pos);
+    this.straight.visible = true;
   }
 
-  lookAtFace(face) {
-    this.targetQuat = (VIEWS[face] || VIEWS.default).clone();
-  }
-
-  resetView() { this.targetQuat = VIEWS.default.clone(); }
+  lookAtFace() {}
+  resetView() { this.targetQuat = this.home.clone(); }
+  setView(q) { this.home = q.clone(); this.targetQuat = q.clone(); }
 
   paint() {
     for (const f of FACELETS) {
@@ -188,16 +249,24 @@ export class Cube3D {
       const { face } = parseMove(move);
       const d = MOVE_DEF[face];
       for (const f of FACELETS) {
-        if (f.p[d.axis] === d.layer) this.stickers[f.index].material.emissive.setHex(0x222222);
+        if (f.p[d.axis] === d.layer) this.stickers[f.index].material.emissive.setHex(0x262626);
       }
     }
+    this.dirty = true;
+  }
+
+  // Подсветить одну грань (для подсказки при скане).
+  glowFace(face) {
+    for (const f of FACELETS) this.stickers[f.index].material.emissive.setHex(f.face === face ? 0x303030 : 0x000000);
     this.dirty = true;
   }
 
   // Анимировать ход. Возвращает промис; ходы ставятся в очередь.
   move(move, duration = 320) {
     const gen = this.gen;
-    this.queue = this.queue.then(() => (gen === this.gen ? this._animate(move, duration / this.speed) : null));
+    this.pending++;
+    this.queue = this.queue.then(() => (gen === this.gen ? this._animate(move, duration / this.speed) : null))
+      .finally(() => { this.pending--; });
     return this.queue;
   }
 
@@ -222,7 +291,6 @@ export class Cube3D {
     const target = d.sign * turns * Math.PI / 2;
     const axis = ['x', 'y', 'z'][d.axis];
     const dur = Math.abs(turns) === 2 ? duration * 1.4 : duration;
-    this.animating = true;
     return new Promise(resolve => {
       const t0 = performance.now();
       const step = now => {
@@ -242,7 +310,6 @@ export class Cube3D {
         const applied = ver === this.version;
         if (applied) this.state = applyMove(this.state, move);
         this.paint();
-        this.animating = false;
         if (applied && this.onMove) this.onMove(move, this.state);
         resolve();
       };
@@ -250,16 +317,70 @@ export class Cube3D {
     });
   }
 
-  // Мгновенно сбросить очередь анимаций.
   stop() { this.gen++; }
+
+  // ---------- палец / мышь ----------
+  // В пикселях экрана (y вниз), чтобы сравнивать с движением пальца.
+  toScreen(local) {
+    const v = this.root.localToWorld(local.clone()).project(this.camera);
+    const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
+    return new THREE.Vector2(v.x * w / 2, -v.y * h / 2);
+  }
+
+  pickSticker(e) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const hits = ray.intersectObjects(this.stickers, false);
+    if (!hits.length) return null;
+    return FACELETS[hits[0].object.userData.index];
+  }
+
+  // Какой ход получится, если провести по наклейке f в сторону drag (пиксели).
+  swipeMove(f, drag) {
+    const x = new THREE.Vector3(...f.p).addScaledVector(new THREE.Vector3(...f.n), 0.5);
+    const s0 = this.toScreen(x);
+    let best = null;
+    for (let ax = 0; ax < 3; ax++) {
+      if (f.n[ax] !== 0) continue;
+      const a = AXES[ax];
+      const v = new THREE.Vector3().crossVectors(a, x).multiplyScalar(0.25);
+      const sv = this.toScreen(x.clone().add(v)).sub(s0);
+      const len = sv.length();
+      if (len < 1e-6) continue;
+      const cos = sv.dot(drag) / (len * drag.length());
+      if (!best || Math.abs(cos) > Math.abs(best.cos)) best = { ax, cos };
+    }
+    if (!best) return null;
+    return moveFromRotation(best.ax, f.p[best.ax], best.cos > 0 ? 1 : -1);
+  }
 
   bindPointer() {
     const el = this.renderer.domElement;
     el.style.touchAction = 'none';
-    let last = null;
-    el.addEventListener('pointerdown', e => { last = [e.clientX, e.clientY]; el.setPointerCapture(e.pointerId); this.userDrag = true; });
+    let last = null, start = null, picked = null, used = false;
+    el.addEventListener('pointerdown', e => {
+      last = [e.clientX, e.clientY];
+      start = [e.clientX, e.clientY];
+      picked = this.turnable && !this.locked ? this.pickSticker(e) : null;
+      used = false;
+      el.setPointerCapture(e.pointerId);
+      this.userDrag = !picked;
+    });
     el.addEventListener('pointermove', e => {
       if (!last) return;
+      if (picked) {
+        if (used) return;
+        const drag = new THREE.Vector2(e.clientX - start[0], e.clientY - start[1]);
+        if (drag.length() < 14) return;
+        used = true;
+        const m = this.swipeMove(picked, drag);
+        if (m && this.pending < 2) {
+          if (this.onSwipe) this.onSwipe(m); else this.move(m, 200);
+        }
+        return;
+      }
       const dx = e.clientX - last[0], dy = e.clientY - last[1];
       last = [e.clientX, e.clientY];
       const qy = new THREE.Quaternion().setFromAxisAngle(AXES[1], dx * 0.01);
@@ -268,14 +389,13 @@ export class Cube3D {
       this.targetQuat = this.root.quaternion.clone();
       this.dirty = true;
     });
-    const up = () => { last = null; this.userDrag = false; };
+    const up = () => { last = null; picked = null; this.userDrag = false; };
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
     el.addEventListener('dblclick', () => this.resetView());
   }
 
   fit() {
-    // чтобы кубик целиком помещался и в узком, и в широком окне
     const aspect = this.camera.aspect;
     const needed = 6.2;
     const vFov = THREE.MathUtils.degToRad(this.camera.fov);
@@ -283,6 +403,7 @@ export class Cube3D {
     if (aspect < 1) dist /= aspect;
     this.camera.position.set(0, 0, dist);
     this.camera.lookAt(0, 0, 0);
+    this.camera.updateMatrixWorld();
   }
 
   resize() {
@@ -301,9 +422,11 @@ export class Cube3D {
       this.root.quaternion.slerp(this.targetQuat, 0.12);
       this.dirty = true;
     }
-    if (this.arrow.visible) {
+    if (this.ring.visible || this.straight.visible) {
       const t = performance.now() / 1000;
-      this.arrow.userData.inner.children.forEach(c => c.material.opacity = 0.8 + 0.2 * Math.sin(t * 5));
+      // стрелка «дышит» и чуть двигается в сторону поворота
+      const k = 0.75 + 0.25 * Math.sin(t * 5);
+      this.arrowMats[0].opacity = k; this.arrowMats[1].opacity = k * 0.95;
       this.dirty = true;
     }
     if (this.dirty) { this.renderer.render(this.scene, this.camera); this.dirty = false; }

@@ -3,6 +3,7 @@ import { t } from '../i18n.js';
 import { Cube3D } from '../cube3d.js';
 import { applyAlg, invertMove, parseAlg, parseMove, validateState, FACE_COLORS } from '../cube-model.js';
 import { session } from '../session.js';
+import { kidHint } from '../hints.js';
 import { solve } from '../solver.js';
 
 export function describeMove(m) {
@@ -52,10 +53,8 @@ export function renderSolve(root) {
     const bar = h('div', { class: 'bar' }, h('i'));
     const notation = h('div', { class: 'notation' });
     const text = h('p', { class: 'move-text' });
-    const chips = moves.map((m, k) => h('button', { class: 'chip', onclick: () => jump(k) }, m));
-    const chipRow = h('div', { class: 'chips' }, chips);
     const prev = h('button', { class: 'btn ghost round', 'aria-label': t('solve.prev'), html: icon('back') });
-    const next = h('button', { class: 'btn primary grow', html: `<span>${t('solve.next')}</span>` + icon('next') });
+    const next = h('button', { class: 'btn primary grow big-next', html: `<span>${t('solve.didIt')}</span>` + icon('next') });
     const autoBtn = h('button', { class: 'btn ghost round', 'aria-label': t('solve.play'), html: icon('auto') });
     const done = h('div', { class: 'done-box', hidden: true },
       h('h2', {}, t('solve.done')),
@@ -64,8 +63,8 @@ export function renderSolve(root) {
     root.querySelector('.solve').append(
       h('div', { class: 'solve-head' }, h('h2', {}, t('solve.title')), h('span', { class: 'pill' }, t('solve.moves', { n: total }))),
       h('p', { class: 'hold' }, t('solve.hold')),
-      h('div', { class: 'move-card' }, notation, h('div', {}, text, h('p', { class: 'hint' }, t('solve.view')))),
-      bar, counter, chipRow,
+      h('div', { class: 'move-card' }, notation, h('div', {}, text, h('p', { class: 'hint' }, t('solve.watch')))),
+      bar, counter,
       h('div', { class: 'row controls' }, prev, next, autoBtn),
       done,
     );
@@ -74,14 +73,12 @@ export function renderSolve(root) {
       const m = moves[i];
       counter.textContent = t('solve.step', { n: Math.min(i + 1, total), total });
       bar.firstChild.style.width = (i / total * 100) + '%';
-      chips.forEach((c, k) => { c.classList.toggle('done', k < i); c.classList.toggle('now', k === i); });
-      chips[Math.min(i, total - 1)].scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
       prev.disabled = i === 0;
       if (m) {
-        const { face } = parseMove(m);
-        notation.textContent = m;
-        notation.style.setProperty('--c', FACE_COLORS[face]);
-        text.textContent = describeMove(m);
+        const kh = kidHint(m);
+        notation.textContent = kh.symbol;
+        notation.style.setProperty('--c', '#ff2bd6');
+        text.textContent = kh.text;
         cube.showArrow(m);
         cube.highlightLayer(m);
         next.disabled = false;

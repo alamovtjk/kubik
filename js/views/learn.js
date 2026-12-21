@@ -4,6 +4,7 @@ import { Cube3D, YELLOW_TOP } from '../cube3d.js';
 import { LESSONS } from '../lessons.js';
 import { SOLVED, applyAlg, invertAlg, parseAlg } from '../cube-model.js';
 import { store } from '../store.js';
+import { kidHint } from '../hints.js';
 
 const L = obj => obj[lang] || obj.ru;
 
@@ -33,6 +34,7 @@ function lesson(root, n) {
 
   const stage = h('div', { class: 'lesson-cube' });
   const algView = h('div', { class: 'chips alg' });
+  const caption = h('p', { class: 'kid-caption' });
   let cube, playing = false, token = 0;
 
   async function demo(alg) {
@@ -49,6 +51,7 @@ function lesson(root, n) {
       const chips = algView.children;
       [...chips].forEach((c, j) => { c.classList.toggle('now', j === k); c.classList.toggle('done', j < k); });
       cube.showArrow(moves[k]);
+      caption.textContent = kidHint(moves[k]).text;
       await new Promise(r => setTimeout(r, 380));
       if (my !== token) return;
       cube.showArrow(null);
@@ -56,6 +59,7 @@ function lesson(root, n) {
     }
     [...algView.children].forEach(c => { c.classList.remove('now'); c.classList.add('done'); });
     cube.resetView();
+    caption.textContent = '';
     playing = false;
   }
 
@@ -68,6 +72,7 @@ function lesson(root, n) {
         class: 'chip big', onclick: async () => {
           token++;
           cube.showArrow(m);
+          caption.textContent = kidHint(m).text;
           await new Promise(r => setTimeout(r, 450));
           cube.showArrow(null);
           await cube.move(m, 420);
@@ -85,6 +90,7 @@ function lesson(root, n) {
     h('small', { class: 'muted' }, t('learn.lesson', { n: n + 1 })),
     h('h2', {}, L(ls.title)),
     stage,
+    caption,
     algView,
     controls,
     body,

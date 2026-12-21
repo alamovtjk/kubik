@@ -2,7 +2,7 @@ import { h, icon, toast, vibrate } from '../ui.js';
 import { t } from '../i18n.js';
 import { Camera, GRID_FRACTION, guessColor, classify, centersTooClose } from '../scanner.js';
 import { FACES, FACE_COLORS, validateState } from '../cube-model.js';
-import { Cube3D } from '../cube3d.js';
+import { Cube3D, faceView } from '../cube3d.js';
 import { session } from '../session.js';
 import { warmUp } from '../solver.js';
 
@@ -44,6 +44,7 @@ function camera(root, go) {
   const grid = h('div', { class: 'scan-grid', style: { width: GRID_FRACTION * 100 + '%', height: GRID_FRACTION * 100 + '%' } }, cells);
   const frame = h('div', { class: 'scan-frame' }, video, grid);
   const stepLabel = h('div', { class: 'step-label' });
+  const orient = h('div', { class: 'orient-cube' });
   const instr = h('p', { class: 'instr' });
   const how = h('p', { class: 'muted small' });
   const minis = STEPS.map(() => h('div', { class: 'mini' }, Array.from({ length: 9 }, () => h('i'))));
@@ -53,11 +54,14 @@ function camera(root, go) {
   root.append(h('section', { class: 'scan' },
     h('div', { class: 'scan-top' }, stepLabel, h('div', { class: 'minis' }, minis)),
     frame,
-    h('div', { class: 'scan-text' }, instr, how, h('p', { class: 'hint' }, t('scan.tip'))),
+    h('div', { class: 'scan-guide' }, orient,
+      h('div', { class: 'scan-text' }, h('p', { class: 'muted small' }, t('scan.like')), instr)),
+    h('p', { class: 'hint' }, t('scan.tip')),
     h('div', { class: 'row' }, retakeBtn, captureBtn),
   ));
 
   const cam = new Camera(video);
+  const orientCube = new Cube3D(orient, { interactive: false });
   const samples = {};
   let step = 0, timer = null, busy = false;
 
@@ -70,8 +74,10 @@ function camera(root, go) {
   const updateText = () => {
     const s = STEPS[step];
     stepLabel.textContent = t('scan.step', { n: step + 1 });
-    instr.innerHTML = t('scan.instr', {
-      front: `<b class="chip-color" style="--c:${FACE_COLORS[s.face]}">${t('colors.' + s.face)}</b>`,
+    orientCube.setView(faceView(s.face, s.top));
+    orientCube.glowFace(s.face);
+    instr.innerHTML = t('scan.toCamera', {
+      color: `<b class="chip-color" style="--c:${FACE_COLORS[s.face]}">${t('colors.' + s.face)}</b>`,
       top: `<b class="chip-color" style="--c:${FACE_COLORS[s.top]}">${t('colors.' + s.top)}</b>`,
     });
     how.textContent = t('scan.how' + (step + 1));
@@ -130,7 +136,7 @@ function camera(root, go) {
       h('a', { class: 'btn primary wide', href: '#/scan/manual' }, t('home.manual'))));
   });
 
-  return () => { clearInterval(timer); cam.stop(); };
+  return () => { clearInterval(timer); cam.stop(); orientCube.dispose(); };
 }
 
 function review(root, initial, manual, go) {
@@ -172,6 +178,7 @@ function review(root, initial, manual, go) {
     h('h2', {}, manual ? t('scan.manualTitle') : t('scan.review')),
     h('p', { class: 'muted small' }, t('scan.reviewHint')),
     preview,
+    h('ol', { class: 'steps-mini' }, h('li', {}, t('scan.pick')), h('li', {}, t('scan.tap'))),
     h('div', { class: 'net-wrap' }, net),
     h('div', { class: 'brushes' }, brushes),
     msg,

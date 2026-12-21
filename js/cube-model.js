@@ -47,7 +47,35 @@ export const MOVE_DEF = {
   L: { axis: 0, layer: -1, sign: 1 },
   F: { axis: 2, layer: 1, sign: -1 },
   B: { axis: 2, layer: -1, sign: 1 },
+  // средние слои (для поворотов пальцем): M как L, E как D, S как F
+  M: { axis: 0, layer: 0, sign: 1 },
+  E: { axis: 1, layer: 0, sign: 1 },
+  S: { axis: 2, layer: 0, sign: -1 },
 };
+
+// Ход по оси, слою и направлению поворота (+1 — против часовой вокруг оси, правило правой руки).
+export function moveFromRotation(axis, layer, rot) {
+  const face = Object.keys(MOVE_DEF).find(f => MOVE_DEF[f].axis === axis && MOVE_DEF[f].layer === layer);
+  const turns = rot * MOVE_DEF[face].sign;
+  return turns === 1 ? face : face + "'";
+}
+
+const qturns = m => { const { turns } = parseMove(m); return ((turns % 4) + 4) % 4; };
+const fromTurns = (f, q) => (q === 1 ? f : q === 2 ? f + '2' : f + "'");
+
+// Путь к сборке после хода игрока: если ход совпал с подсказкой — убираем её,
+// иначе добавляем обратный ход в начало (с объединением ходов одной грани).
+export function updatePath(path, move) {
+  const out = path.slice();
+  const inv = invertMove(move);
+  if (out.length && out[0][0] === inv[0]) {
+    const q = (qturns(out[0]) + qturns(inv)) % 4;
+    if (q === 0) out.shift(); else out[0] = fromTurns(inv[0], q);
+  } else {
+    out.unshift(inv);
+  }
+  return out;
+}
 
 // Поворот целочисленного вектора на k четвертей вокруг оси (правило правой руки).
 export function rotateVec(v, axis, k) {
@@ -181,7 +209,7 @@ export function hashString(str) {
   return h >>> 0;
 }
 
-const AXIS_OF = { U: 1, D: 1, R: 0, L: 0, F: 2, B: 2 };
+const AXIS_OF = { U: 1, D: 1, R: 0, L: 0, F: 2, B: 2, M: 0, E: 1, S: 2 };
 export function randomScramble(length = 22, rng = Math.random) {
   const out = [];
   let last = null, prevAxisFaces = [];
@@ -201,4 +229,19 @@ export function randomScramble(length = 22, rng = Math.random) {
 export function todaySeed(date = new Date()) {
   const d = date.toISOString().slice(0, 10);
   return hashString('kubik-' + d);
+}
+
+// Короткое перемешивание для детских уровней: без отмены предыдущего хода
+// и без двух ходов одной гранью подряд. Только внешние грани.
+export function levelScramble(n, rng = Math.random) {
+  const out = [];
+  let last = null;
+  while (out.length < n) {
+    const f = FACES[Math.floor(rng() * 6)];
+    if (f === last) continue;
+    if (last && AXIS_OF[f] === AXIS_OF[last] && out.length >= 2 && AXIS_OF[out[out.length - 2][0]] === AXIS_OF[f]) continue;
+    out.push(f + (rng() < 0.5 ? '' : "'"));
+    last = f;
+  }
+  return out;
 }

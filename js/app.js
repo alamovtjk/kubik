@@ -7,7 +7,7 @@ import { renderLearn } from './views/learn.js';
 import { renderPlay } from './views/play.js';
 
 const ROUTES = { home: renderHome, scan: renderScan, solve: renderSolve, learn: renderLearn, play: renderPlay };
-const NAV = [['home', 'home'], ['scan', 'scan'], ['learn', 'learn'], ['play', 'play']];
+const NAV = [['home', 'home'], ['play', 'play'], ['scan', 'scan'], ['learn', 'learn']];
 
 const app = document.getElementById('app');
 let cleanup = () => {};

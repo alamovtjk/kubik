@@ -1,10 +1,10 @@
 // Офлайн-режим: всё приложение кэшируется после первого открытия.
 // При каждом обновлении сайта меняйте VERSION, чтобы телефоны подтянули новую версию.
-const VERSION = 'kubik-v1';
+const VERSION = 'kubik-v2';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
   './js/app.js', './js/ui.js', './js/i18n.js', './js/store.js', './js/session.js',
-  './js/cube-model.js', './js/cube3d.js', './js/scanner.js', './js/solver.js', './js/solver-worker.js',
+  './js/cube-model.js', './js/cube3d.js', './js/hints.js', './js/scanner.js', './js/solver.js', './js/solver-worker.js',
   './js/lessons.js', './js/views/home.js', './js/views/scan.js', './js/views/solve.js',
   './js/views/learn.js', './js/views/play.js',
   './vendor/three.min.js', './vendor/cube.js', './vendor/solve.js',
