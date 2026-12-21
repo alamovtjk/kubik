@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>KUBIK — собери кубик по фото</title>
+  <meta name="claude:search" content="Мобильное веб-приложение для кубика 3×3: сканирование граней камерой или ручной ввод цветов, пошаговое решение с анимированным 3D-кубиком и стрелками. Курс послойного метода для новичков, виртуальный кубик с таймером, задача дня и вызов друга. Тёмный интерфейс на русском, таджикском и английском — похоже на cube solver или speedcubing timer.">
+  <meta name="description" content="Сфоткай кубик 3×3 — приложение покажет решение по шагам в 3D. Курс для новичков, таймер и игра.">
+  <meta name="theme-color" content="#0b0d12">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="KUBIK">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">{ "imports": { "three": "./vendor/three.min.js" } }</script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div id="app">
+    <div class="boot"><div class="spinner"></div></div>
+  </div>
+  <noscript>Включите JavaScript, чтобы пользоваться KUBIK.</noscript>
+</body>
+</html>
